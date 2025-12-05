@@ -422,7 +422,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 error_log("[janitor_alerts] failed to create admin notification on acknowledge: " . $e->getMessage());
             }
 
-            echo json_encode(['success' => true, 'alert_id' => $aid]);
+            // Return success and indicate client can show a delete control (deletion endpoint already exists and removes DB row)
+            echo json_encode(['success' => true, 'alert_id' => $aid, 'can_delete' => true]);
             exit;
         }
 
@@ -621,7 +622,23 @@ try {
       if (resp && resp.success) {
         const $row = $btn.closest('tr');
         $row.addClass('table-light');
+        // remove the acknowledge button
         $btn.remove();
+
+        // Ensure a Delete button exists (so janitor can delete after acknowledging).
+        // If none present, append one into the action cell.
+        let $actionCell = $row.find('td.text-end');
+        if ($actionCell.length === 0) {
+          $actionCell = $('<td class="text-end"></td>').appendTo($row);
+        }
+        if ($actionCell.find('.del-btn').length === 0) {
+          const $delBtn = $('<button class="btn btn-sm btn-outline-danger ms-2 del-btn">Delete</button>');
+          $delBtn.attr('data-id', alertId);
+          $actionCell.append($delBtn);
+        } else {
+          $actionCell.find('.del-btn').attr('data-id', alertId);
+        }
+
         showToast('Acknowledged', 'success');
       } else {
         showToast((resp && resp.message) ? resp.message : 'Failed', 'danger');

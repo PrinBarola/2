@@ -185,7 +185,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $binDisplay = $bin_code ?? "#{$bin_id}";
                         $locDisplay = $location ?? 'unknown location';
                         $nameDisplay = $janitor_name ? $janitor_name : 'there';
-                        $smsMessage = "Hi {$nameDisplay}, thank you for emptying the Bin {$binDisplay} at {$locDisplay}";
+                        $smsMessage = "Hi {$nameDisplay}, thank you for emptying the bin {$binDisplay} at {$locDisplay}";
                         $sres = sms_send($phone, $smsMessage);
                         if (empty($sres['success'])) {
                             error_log('[sms_send][bins.php toggle_active] failed: ' . json_encode($sres));
@@ -277,9 +277,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $locDisplay = $location ?? 'unknown location';
                         $nameDisplay = $janitor_name ? $janitor_name : 'there';
                         if ($status === 'full') {
-                            $smsMessage = "Hi {$nameDisplay}, please clean Bin {$binDisplay} at {$locDisplay} immediately!";
+                            $smsMessage = "Hi {$nameDisplay}, please clean {$binDisplay} at {$locDisplay} immediately!";
                         } else {
-                            $smsMessage = "Hi {$nameDisplay}, thank you for emptying the Bin {$binDisplay} at {$locDisplay}";
+                            $smsMessage = "Hi {$nameDisplay}, thank you for emptying the bin {$binDisplay} at {$locDisplay}";
                         }
                         $sres = sms_send($phone, $smsMessage);
                         if (empty($sres['success'])) {
@@ -308,55 +308,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             echo json_encode(['success' => true]);
             exit;
         }
+// Send notification (redirected to janitor_alerts)
+if ($action === 'send_notification') {
+    $bin_id = intval($_POST['bin_id'] ?? 0);
+    $message = $_POST['message'] ?? 'Please check the bin.';
 
-        // Send notification (updated to new schema: admin_id, janitor_id, bin_id, notification_type, title, message)
-        if ($action === 'send_notification') {
-            $bin_id = intval($_POST['bin_id'] ?? 0);
-            $message = $_POST['message'] ?? 'Please check the bin.';
-            $title = "Manual Notification";
-            $notificationType = 'info';
+    try {
+        // determine assigned janitor for bin
+        $res = $conn->query("SELECT assigned_to, bin_code FROM bins WHERE bin_id = " . $bin_id);
+        $assigned = ($res && $r = $res->fetch_assoc()) ? $r['assigned_to'] : null;
+        $binCode = ($r['bin_code'] ?? 'Unknown');
 
-            try {
-                $creatorAdminId = getCurrentUserId() ?: null;
-                // determine assigned janitor for bin
-                $res = $conn->query("SELECT assigned_to FROM bins WHERE bin_id = " . (int)$bin_id);
-                $assigned = ($res && $r = $res->fetch_assoc()) ? $r['assigned_to'] : null;
-
-                if (isset($pdo) && $pdo instanceof PDO) {
-                    $stmtN = $pdo->prepare("
-                        INSERT INTO notifications (admin_id, janitor_id, bin_id, notification_type, title, message, created_at)
-                        VALUES (:admin_id, :janitor_id, :bin_id, :type, :title, :message, NOW())
-                    ");
-                    $stmtN->execute([
-                        ':admin_id' => $creatorAdminId,
-                        ':janitor_id' => $assigned,
-                        ':bin_id' => $bin_id,
-                        ':type' => $notificationType,
-                        ':title' => $title,
-                        ':message' => $message
-                    ]);
-                } else {
-                    if ($conn->query("SHOW TABLES LIKE 'notifications'")->num_rows > 0) {
-                        $stmtN = $conn->prepare("
-                            INSERT INTO notifications (admin_id, janitor_id, bin_id, notification_type, title, message, created_at)
-                            VALUES (?, ?, ?, ?, ?, ?, NOW())
-                        ");
-                        if ($stmtN) {
-                            $adminParam = $creatorAdminId !== null ? (int)$creatorAdminId : null;
-                            $janitorParam = $assigned !== null ? (int)$assigned : null;
-                            $stmtN->bind_param("iiisss", $adminParam, $janitorParam, $bin_id, $notificationType, $title, $message);
-                            $stmtN->execute();
-                            $stmtN->close();
-                        }
-                    }
-                }
-            } catch (Exception $e) {
-                error_log("[bins] send_notification failed: " . $e->getMessage());
-            }
-
-            echo json_encode(['success' => true]);
+        if (!$assigned) {
+            echo json_encode(['success' => false, 'error' => 'No janitor assigned']);
             exit;
         }
+
+        $title = "Bin full: Bin " . $binCode;
+
+        if (isset($pdo) && $pdo instanceof PDO) {
+            $stmt = $pdo->prepare("
+                INSERT INTO janitor_alerts (janitor_id, bin_id, title, message, is_read, created_at)
+                VALUES (:janitor_id, :bin_id, :title, :message, 0, NOW())
+            ");
+            $stmt->execute([
+                ':janitor_id' => $assigned,
+                ':bin_id' => $bin_id,
+                ':title' => $title,
+                ':message' => $message
+            ]);
+        } else {
+            if ($conn->query("SHOW TABLES LIKE 'janitor_alerts'")->num_rows > 0) {
+                $stmt = $conn->prepare("
+                    INSERT INTO janitor_alerts (janitor_id, bin_id, title, message, is_read, created_at)
+                    VALUES (?, ?, ?, ?, 0, NOW())
+                ");
+                if ($stmt) {
+                    $stmt->bind_param("iiss", $assigned, $bin_id, $title, $message);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+            }
+        }
+
+        echo json_encode(['success' => true]);
+        exit;
+
+    } catch (Exception $e) {
+        error_log("[bins] send_notification failed: " . $e->getMessage());
+        echo json_encode(['success' => false, 'error' => 'Failed to send alert']);
+        exit;
+    }
+}
+
 
         // Calibrate sensor (best-effort: update last_calibrated if column exists; otherwise return success)
         if ($action === 'calibrate_sensor') {
@@ -768,508 +772,508 @@ if ($bins_result) {
     /* Fix for dropdown appearing behind modals */
     body.modal-open .dropdown-menu {
       z-index: 1056 !important;
-    }
+      }
 
-    /* CRITICAL: Ensure dropdowns always appear above table rows */
-    .table .dropdown-menu.show {
-      z-index: 1051 !important;
-    }
+      /* CRITICAL: Ensure dropdowns always appear above table rows */
+      .table .dropdown-menu.show {
+        z-index: 1051 !important;
+      }
 
-    /* Create stacking context for action cells when dropdown is open */
-    .table tbody tr td:last-child:has(.dropdown-menu.show) {
-      z-index: 1051 !important;
-    }
+      /* Create stacking context for action cells when dropdown is open */
+      .table tbody tr td:last-child:has(.dropdown-menu.show) {
+        z-index: 1051 !important;
+      }
 
-    /* Smooth dropdown animation */
-    .dropdown-menu {
-      transition: opacity 0.15s ease-in-out;
-    }
+      /* Smooth dropdown animation */
+      .dropdown-menu {
+        transition: opacity 0.15s ease-in-out;
+      }
 
-    .dropdown-menu:not(.show) {
-      opacity: 0;
-      pointer-events: none;
-    }
-  </style>
-  </head>
-  <body>
-    <div id="scrollProgress" class="scroll-progress"></div>
-    <?php include_once __DIR__ . '/includes/header-admin.php'; ?>
+      .dropdown-menu:not(.show) {
+        opacity: 0;
+        pointer-events: none;
+      }
+    </style>
+    </head>
+    <body>
+      <div id="scrollProgress" class="scroll-progress"></div>
+      <?php include_once __DIR__ . '/includes/header-admin.php'; ?>
 
-    <div class="dashboard">
-      <!-- Animated Background Circles -->
-      <div class="background-circle background-circle-1"></div>
-      <div class="background-circle background-circle-2"></div>
-      <div class="background-circle background-circle-3"></div>
-      <!-- Sidebar -->
-      <aside class="sidebar" id="sidebar">
-      <div class="sidebar-header d-none d-md-block">
-        <h6 class="sidebar-title">Menu</h6>
-      </div>
-      <a href="admin-dashboard.php" class="sidebar-item active">
-        <i class="fa-solid fa-chart-pie"></i><span>Dashboard</span>
-      </a>
-      <a href="bins.php" class="sidebar-item">
-        <i class="fa-solid fa-trash-alt"></i><span>Bins</span>
-      </a>
-      <a href="janitors.php" class="sidebar-item">
-        <i class="fa-solid fa-users"></i><span>Maintenance Staff</span>
-      </a>
-      <a href="reports.php" class="sidebar-item">
-        <i class="fa-solid fa-chart-line"></i><span>Reports</span>
-      </a>
-      <a href="notifications.php" class="sidebar-item">
-        <i class="fa-solid fa-bell"></i><span>Notifications</span>
-      </a>
-      <a href="profile.php" class="sidebar-item">
-        <i class="fa-solid fa-user"></i><span>My Profile</span>
-      </a>
-    </aside>
+      <div class="dashboard">
+        <!-- Animated Background Circles -->
+        <div class="background-circle background-circle-1"></div>
+        <div class="background-circle background-circle-2"></div>
+        <div class="background-circle background-circle-3"></div>
+        <!-- Sidebar -->
+        <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header d-none d-md-block">
+          <h6 class="sidebar-title">Menu</h6>
+        </div>
+        <a href="admin-dashboard.php" class="sidebar-item active">
+          <i class="fa-solid fa-chart-pie"></i><span>Dashboard</span>
+        </a>
+        <a href="bins.php" class="sidebar-item">
+          <i class="fa-solid fa-trash-alt"></i><span>Bins</span>
+        </a>
+        <a href="janitors.php" class="sidebar-item">
+          <i class="fa-solid fa-users"></i><span>Maintenance Staff</span>
+        </a>
+        <a href="reports.php" class="sidebar-item">
+          <i class="fa-solid fa-chart-line"></i><span>Reports</span>
+        </a>
+        <a href="notifications.php" class="sidebar-item">
+          <i class="fa-solid fa-bell"></i><span>Notifications</span>
+        </a>
+        <a href="profile.php" class="sidebar-item">
+          <i class="fa-solid fa-user"></i><span>My Profile</span>
+        </a>
+      </aside>
 
-      <!-- Main Content -->
-      <main class="content">
-        <div class="section-header flex-column flex-md-row">
-          <div>
-            <h1 class="page-title">Bins Management</h1>
-            <p class="page-subtitle">Manage all bins in the system</p>
-          </div>
-            <div class="d-flex gap-2 flex-column flex-md-row mt-3 mt-md-0">
-            <div class="input-group">
-              <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
-              <input type="text" class="form-control border-start-0 ps-0" id="searchBinsInput" placeholder="Search bins...">
+        <!-- Main Content -->
+        <main class="content">
+          <div class="section-header flex-column flex-md-row">
+            <div>
+              <h1 class="page-title">Bins Management</h1>
+              <p class="page-subtitle">Manage all bins in the system</p>
             </div>
-            <div class="dropdown">
-              <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="filterBinsDropdown" data-bs-toggle="dropdown">
-                <i class="fas fa-filter me-1"></i>Filter
+              <div class="d-flex gap-2 flex-column flex-md-row mt-3 mt-md-0">
+              <div class="input-group">
+                <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                <input type="text" class="form-control border-start-0 ps-0" id="searchBinsInput" placeholder="Search bins...">
+              </div>
+              <div class="dropdown">
+                <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="filterBinsDropdown" data-bs-toggle="dropdown">
+                  <i class="fas fa-filter me-1"></i>Filter
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="filterBinsDropdown">
+                  <li><a class="dropdown-item" href="#" data-filter="all">All Bins</a></li>
+                  <li><hr class="dropdown-divider"></li>
+                  <li><a class="dropdown-item" href="#" data-filter="full">Full</a></li>
+                  <li><a class="dropdown-item" href="#" data-filter="empty">Empty</a></li>
+                  <li><a class="dropdown-item" href="#" data-filter="needs_attention">Needs Attention</a></li>
+                </ul>
+              </div>
+              <button class="btn btn-primary btn-wide" data-bs-toggle="modal" data-bs-target="#addBinModal">
+                <i class="fas fa-plus me-1"></i> Add Bin
               </button>
-              <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="filterBinsDropdown">
-                <li><a class="dropdown-item" href="#" data-filter="all">All Bins</a></li>
-                <li><hr class="dropdown-divider"></li>
-                <li><a class="dropdown-item" href="#" data-filter="full">Full</a></li>
-                <li><a class="dropdown-item" href="#" data-filter="empty">Empty</a></li>
-                <li><a class="dropdown-item" href="#" data-filter="needs_attention">Needs Attention</a></li>
-              </ul>
-            </div>
-            <button class="btn btn-primary btn-wide" data-bs-toggle="modal" data-bs-target="#addBinModal">
-              <i class="fas fa-plus me-1"></i> Add Bin
-            </button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-body p-0">
-            <div class="table-responsive" style="overflow: visible !important;">
-              <table class="table mb-0">
-                <thead>
-                  <tr>
-                    <th>Bin ID</th>
-                    <th>Location</th>
-                    <th>Type</th>
-                    <th>Status</th>
-                    <th class="d-none d-lg-table-cell">Capacity</th>
-                    <th class="d-none d-md-table-cell">Assigned To</th>
-                    <th class="text-end">Action</th>
-                  </tr>
-                </thead>
-                <tbody id="allBinsTableBody">
-                  <tr>
-                    <td colspan="7" class="text-center py-4 text-muted">No bins found</td>
-                  </tr>
-                </tbody>
-              </table>
             </div>
           </div>
-        </div>
-      </main>
-    </div>
 
-    <!-- Add Bin Modal -->
-    <div class="modal fade" id="addBinModal" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="fas fa-trash-can me-2"></i>Add New Bin</h5>
-            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">
-            <form id="addBinForm">
-              <!-- Removed binId field - bin_id auto-generates in database -->
-              <div class="mb-3">
-                <label for="binCode" class="form-label">Bin Code</label>
-                <input type="text" class="form-control" id="binCode" required>
+          <div class="card">
+            <div class="card-body p-0">
+              <div class="table-responsive" style="overflow: visible !important;">
+                <table class="table mb-0">
+                  <thead>
+                    <tr>
+                      <th>Bin ID</th>
+                      <th>Location</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th class="d-none d-lg-table-cell">Capacity</th>
+                      <th class="d-none d-md-table-cell">Assigned To</th>
+                      <th class="text-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="allBinsTableBody">
+                    <tr>
+                      <td colspan="7" class="text-center py-4 text-muted">No bins found</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-              <div class="mb-3">
-                <label for="binLocation" class="form-label">Location</label>
-                <input type="text" class="form-control" id="binLocation" required>
-              </div>  
-              <div class="mb-3">
-                <label for="binType" class="form-label">Bin Type</label>
-                <select class="form-select" id="binType" required>
-                  <option value="">Select type</option>
-                  <option value="General">General Waste</option>
-                  <option value="Recyclable">Recyclable</option>
-                  <option value="Organic">Organic</option>
-                </select>
-              </div>
-              <div class="mb-3">
-                <label for="binCapacity" class="form-label">Capacity (%)</label>
-                <input type="number" class="form-control" id="binCapacity" min="0" max="100" value="0" required>
-              </div>
-              <div class="mb-3">
-                <label for="binStatus" class="form-label">Status</label>
-                <select class="form-select" id="binStatus" required>
-                  <option value="">Select status</option>
-                  <option value="empty">Empty</option>  
-                  <option value="empty">Half Full</option>
-                  <option value="full">Full</option>
-                  <option value="needs_attention">Needs Attention</option>
-                </select>
-              </div>
-              <!-- Added Assign Janitor field to the form -->
-              <div class="mb-3">
-                <label for="binAssignedJanitor" class="form-label">Assign Janitor</label>
-                <select class="form-select" id="binAssignedJanitor">
-                  <option value="">Select janitor (optional)</option>
-                  <?php foreach ($janitors as $janitor): ?>
-                    <option value="<?php echo $janitor['janitor_id']; ?>"><?php echo htmlspecialchars($janitor['full_name']); ?></option>
-                  <?php endforeach; ?>
-                </select>
-              </div>
-            </form>
-          </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button type="button" class="btn btn-primary" onclick="saveNewBin()">Save Bin</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- View Details Modal -->
-    <div class="modal fade" id="viewDetailsModal" tabindex="-1">
-      <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="bi bi-eye me-2"></i>Bin Details</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">Loading...</div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Reassign Janitor Modal -->
-    <div class="modal fade" id="reassignModal" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="bi bi-person-badge me-2"></i>Reassign Janitor</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">
-            <form id="reassignForm">
-              <input type="hidden" name="bin_id" value="">
-              <div class="mb-3">
-                <label class="form-label">Select Janitor</label>
-                <select class="form-select" name="janitor_id">
-                  <option value="">Unassigned</option>
-                  <?php foreach ($janitors as $janitor): ?>
-                    <option value="<?php echo $janitor['janitor_id']; ?>"><?php echo htmlspecialchars($janitor['full_name']); ?></option>
-                  <?php endforeach; ?>
-                </select>
-              </div>
-            </form>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button id="reassignSaveBtn" class="btn btn-primary">Save</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Toggle Activate/Deactivate Modal -->
-    <div class="modal fade" id="toggleModal" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="bi bi-exclamation-circle me-2"></i>Confirm Action</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">
-            <p id="toggleText">Are you sure?</p>
-          </div>
-          <div class="modal-footer">
-            <form id="toggleForm">
-              <input type="hidden" name="bin_id" value="">
-              <input type="hidden" name="active" value="">
-            </form>
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button id="toggleConfirmBtn" class="btn btn-warning">Confirm</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- History Modal -->
-    <div class="modal fade" id="historyModal" tabindex="-1">
-      <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="bi bi-clock-history me-2"></i>Bin History</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">Loading...</div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Send Notification Modal -->
-    <div class="modal fade" id="notifyModal" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="bi bi-bell-fill me-2"></i>Send Notification</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">
-            <form id="notifyForm">
-              <input type="hidden" name="bin_id" value="">
-              <div class="mb-3">
-                <label class="form-label">Message</label>
-                <textarea class="form-control" name="message" rows="3" placeholder="Enter message for janitor..." required></textarea>
-              </div>
-            </form>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button id="notifySendBtn" class="btn btn-primary">Send</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Calibrate Sensor Modal -->
-    <div class="modal fade" id="calibrateModal" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="bi bi-sliders me-2"></i>Calibrate Sensor</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">
-            <form id="calibrateForm">
-              <input type="hidden" name="bin_id" value="">
-              <p>This will request the microcontroller to recalibrate the sensor readings. Proceed?</p>
-              <div class="alert alert-info small">
-                <i class="bi bi-info-circle me-2"></i>Calibration may take a few moments. The sensor will stop reporting updates temporarily.
-              </div>
-            </form>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button id="calibrateBtn" class="btn btn-primary">Calibrate</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Edit Bin Details Modal -->
-    <div class="modal fade" id="editModal" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>Edit Bin Details</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">
-            <form id="editForm">
-              <input type="hidden" name="bin_id" value="">
-              <div class="mb-3">
-                <label class="form-label">Bin Code</label>
-                <input class="form-control" name="bin_code" required>
-              </div>
-              <div class="mb-3">
-                <label class="form-label">Location</label>
-                <input class="form-control" name="location" required>
-              </div>
-              <div class="mb-3">
-                <label class="form-label">Type</label>
-                <select class="form-select" name="type" required>
-                  <option value="">Select type</option>
-                  <option value="General">General Waste</option>
-                  <option value="Recyclable">Recyclable</option>
-                  <option value="Organic">Organic</option>
-                </select>
-              </div>
-              <div class="alert alert-info small">
-                <i class="bi bi-info-circle me-2"></i><strong>Note:</strong> Status and Capacity are sensor-driven and managed by the microcontroller.
-              </div>
-            </form>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button id="editSaveBtn" class="btn btn-primary">Save Changes</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Delete Bin Modal -->
-    <div class="modal fade" id="deleteModal" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title text-danger"><i class="bi bi-trash me-2"></i>Delete Bin</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">
-            <form id="deleteForm">
-              <input type="hidden" name="bin_id" value="">
-            </form>
-            <div class="alert alert-danger">
-              <i class="bi bi-exclamation-triangle me-2"></i><strong>Warning:</strong> Deleting a bin is irreversible. This action cannot be undone.
             </div>
-            <p>Are you sure you want to delete this bin?</p>
           </div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button id="deleteConfirmBtn" class="btn btn-danger">Delete Permanently</button>
+        </main>
+      </div>
+
+      <!-- Add Bin Modal -->
+      <div class="modal fade" id="addBinModal" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="fas fa-trash-can me-2"></i>Add New Bin</h5>
+              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <form id="addBinForm">
+                <!-- Removed binId field - bin_id auto-generates in database -->
+                <div class="mb-3">
+                  <label for="binCode" class="form-label">Bin Code</label>
+                  <input type="text" class="form-control" id="binCode" required>
+                </div>
+                <div class="mb-3">
+                  <label for="binLocation" class="form-label">Location</label>
+                  <input type="text" class="form-control" id="binLocation" required>
+                </div>  
+                <div class="mb-3">
+                  <label for="binType" class="form-label">Bin Type</label>
+                  <select class="form-select" id="binType" required>
+                    <option value="">Select type</option>
+                    <option value="General">General Waste</option>
+                    <option value="Recyclable">Recyclable</option>
+                    <option value="Organic">Organic</option>
+                  </select>
+                </div>
+                <div class="mb-3">
+                  <label for="binCapacity" class="form-label">Capacity (%)</label>
+                  <input type="number" class="form-control" id="binCapacity" min="0" max="100" value="0" required>
+                </div>
+                <div class="mb-3">
+                  <label for="binStatus" class="form-label">Status</label>
+                  <select class="form-select" id="binStatus" required>
+                    <option value="">Select status</option>
+                    <option value="empty">Empty</option>  
+                    <option value="empty">Half Full</option>
+                    <option value="full">Full</option>
+                    <option value="needs_attention">Needs Attention</option>
+                  </select>
+                </div>
+                <!-- Added Assign Janitor field to the form -->
+                <div class="mb-3">
+                  <label for="binAssignedJanitor" class="form-label">Assign Janitor</label>
+                  <select class="form-select" id="binAssignedJanitor">
+                    <option value="">Select janitor (optional)</option>
+                    <?php foreach ($janitors as $janitor): ?>
+                      <option value="<?php echo $janitor['janitor_id']; ?>"><?php echo htmlspecialchars($janitor['full_name']); ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+              </form>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button type="button" class="btn btn-primary" onclick="saveNewBin()">Save Bin</button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- Edit Status Modal -->
-    <div class="modal fade" id="editStatusModal" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title"><i class="bi bi-exclamation-triangle me-2"></i>Edit Bin Status</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body">
-            <form id="editStatusForm">
-              <input type="hidden" name="bin_id" value="">
-              <div class="mb-3">
-                <label class="form-label">Current Status</label>
-                <input type="text" class="form-control" id="currentStatus" readonly>
-              </div>
-              <div class="mb-3">
-                <label class="form-label">New Status <span class="text-danger">*</span></label>
-                <select class="form-select" name="status" required>
-                  <option value="">Select new status</option>
-                  <option value="empty">Empty (0-20%)</option>
-                  <option value="half_full">Half Full (21-70%)</option>
-                  <option value="full">Full (71-100%)</option>
-                  <option value="needs_attention">Needs Attention</option>
-                </select>
-              </div>
-              <div class="alert alert-warning small">
-                <i class="bi bi-exclamation-circle me-2"></i><strong>Note:</strong> Manual status changes will override sensor readings. The microcontroller may update this again based on actual sensor data.
-              </div>
-            </form>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button id="editStatusSaveBtn" class="btn btn-primary">Update Status</button>
+      <!-- View Details Modal -->
+      <div class="modal fade" id="viewDetailsModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="bi bi-eye me-2"></i>Bin Details</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">Loading...</div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-        <?php include_once __DIR__ . '/includes/footer-admin.php'; ?>
 
-        <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-    <script src="js/bootstrap.bundle.min.js"></script>
-    <script src="js/database.js"></script>
-    <script src="js/dashboard.js"></script>
-    <script>
-      document.addEventListener('DOMContentLoaded', function() {
-          function refreshBinsTable(filter = 'all') {
-              $.ajax({
-                  url: 'bins.php',
-                  method: 'GET',
-                  data: { action: 'load_bins', filter: filter },
-                  dataType: 'json',
-                  success: function(response) {
-                      if (!response || !response.success) return;
-                      const tbody = $('#allBinsTableBody');
-                      tbody.empty();
+      <!-- Reassign Janitor Modal -->
+      <div class="modal fade" id="reassignModal" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="bi bi-person-badge me-2"></i>Reassign Janitor</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <form id="reassignForm">
+                <input type="hidden" name="bin_id" value="">
+                <div class="mb-3">
+                  <label class="form-label">Select Janitor</label>
+                  <select class="form-select" name="janitor_id">
+                    <option value="">Unassigned</option>
+                    <?php foreach ($janitors as $janitor): ?>
+                      <option value="<?php echo $janitor['janitor_id']; ?>"><?php echo htmlspecialchars($janitor['full_name']); ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+              </form>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button id="reassignSaveBtn" class="btn btn-primary">Save</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
-                      if (!response.bins || response.bins.length === 0) {
-                          tbody.html('<tr><td colspan="7" class="text-center py-4 text-muted">No bins found</td></tr>');
-                          return;
-                      }
+      <!-- Toggle Activate/Deactivate Modal -->
+      <div class="modal fade" id="toggleModal" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="bi bi-exclamation-circle me-2"></i>Confirm Action</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <p id="toggleText">Are you sure?</p>
+            </div>
+            <div class="modal-footer">
+              <form id="toggleForm">
+                <input type="hidden" name="bin_id" value="">
+                <input type="hidden" name="active" value="">
+              </form>
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button id="toggleConfirmBtn" class="btn btn-warning">Confirm</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
-                      response.bins.forEach(bin => {
-                          const statusClass = getStatusBadgeClass(bin.status);
-                          const statusText = getStatusDisplayText(bin.status);
-                          tbody.append(`
-                              <tr>
-                                  <td><strong>${bin.bin_code}</strong></td>
-                                  <td>${bin.location}</td>
-                                  <td>${bin.type}</td>
-                                  <td><span class="badge bg-${statusClass}">${statusText}</span></td>
-                                  <td class="d-none d-lg-table-cell">${bin.capacity}%</td>
-                                  <td class="d-none d-md-table-cell">${bin.janitor_name || 'Unassigned'}</td>
-                                  <td>
-                                      <div class="action-buttons">
-                                          <button class="btn btn-soft-primary btn-sm" title="View Details" onclick="openViewDetails(${bin.bin_id})">
-                                              <i class="bi bi-eye"></i>
-                                          </button>
-                                          <button class="btn btn-soft-secondary btn-sm" title="Reassign Janitor" onclick="openReassign(${bin.bin_id})">
-                                              <i class="bi bi-person-badge"></i>
-                                          </button>
-                                          <div id="binActionsContainer_${bin.bin_id}"></div>
-                                      </div>
-                                  </td>
-                              </tr>
-                          `);
-                          
-                          // Render the bin actions dropdown component via AJAX
-                          renderBinActionsDropdown(bin.bin_id, bin.status);
-                      });
+      <!-- History Modal -->
+      <div class="modal fade" id="historyModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="bi bi-clock-history me-2"></i>Bin History</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">Loading...</div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
-                      // Cache current server-rendered tbody so clearing the search restores it
-                      try {
-                        var _tbody = document.getElementById('allBinsTableBody');
-                        if (_tbody) _tbody.dataset.origHtml = _tbody.innerHTML;
-                      } catch(e) { /* noop */ }
-                  },
-                  error: function(xhr, status, err) {
-                      console.error('Failed to load bins', err);
-                  }
-              });
-          }
+      <!-- Send Notification Modal -->
+      <div class="modal fade" id="notifyModal" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="bi bi-bell-fill me-2"></i>Send Notification</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <form id="notifyForm">
+                <input type="hidden" name="bin_id" value="">
+                <div class="mb-3">
+                  <label class="form-label">Message</label>
+                  <textarea class="form-control" name="message" rows="3" placeholder="Enter message for janitor..." required></textarea>
+                </div>
+              </form>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button id="notifySendBtn" class="btn btn-primary">Send</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
-          window.openViewDetails = function(binId) {
-              $.get('bins.php', { action: 'get_details', bin_id: binId }, function(resp) {
-                  if (!resp || !resp.success) { alert('Failed to load details'); return; }
-                  const bin = resp.bin || {};
-                  $('#viewDetailsModal .modal-body').html(`
-                      <div class="row mb-3">
-                          <div class="col-md-6"><p><strong>Bin Code:</strong><br>${bin.bin_code || 'N/A'}</p></div>
-                          <div class="col-md-6"><p><strong>Type:</strong><br>${bin.type || 'N/A'}</p></div>
-                      </div>
-                      <div class="row mb-3">
-                          <div class="col-md-6"><p><strong>Location:</strong><br>${bin.location || 'N/A'}</p></div>
-                          <div class="col-md-6"><p><strong>Assigned To:</strong><br>${bin.janitor_name || 'Unassigned'}</p></div>
-                      </div>
-                      <div class="row mb-3">
-                          <div class="col-md-6"><p><strong>Status:</strong><br><span class="badge bg-info">${bin.status || 'N/A'}</span></p></div>
-                          <div class="col-md-6"><p><strong>Capacity:</strong><br>${bin.capacity || 0}%</p></div>
-                      </div>
-                      <hr>
-                      <div class="alert alert-info small"><i class="bi bi-info-circle me-2"></i>Status and capacity are managed by the microcontroller in real-time.</div>
-                  `);
-                  new bootstrap.Modal(document.getElementById('viewDetailsModal')).show();
-              }, 'json');
-            };
+      <!-- Calibrate Sensor Modal -->
+      <div class="modal fade" id="calibrateModal" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="bi bi-sliders me-2"></i>Calibrate Sensor</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <form id="calibrateForm">
+                <input type="hidden" name="bin_id" value="">
+                <p>This will request the microcontroller to recalibrate the sensor readings. Proceed?</p>
+                <div class="alert alert-info small">
+                  <i class="bi bi-info-circle me-2"></i>Calibration may take a few moments. The sensor will stop reporting updates temporarily.
+                </div>
+              </form>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button id="calibrateBtn" class="btn btn-primary">Calibrate</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Edit Bin Details Modal -->
+      <div class="modal fade" id="editModal" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>Edit Bin Details</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <form id="editForm">
+                <input type="hidden" name="bin_id" value="">
+                <div class="mb-3">
+                  <label class="form-label">Bin Code</label>
+                  <input class="form-control" name="bin_code" required>
+                </div>
+                <div class="mb-3">
+                  <label class="form-label">Location</label>
+                  <input class="form-control" name="location" required>
+                </div>
+                <div class="mb-3">
+                  <label class="form-label">Type</label>
+                  <select class="form-select" name="type" required>
+                    <option value="">Select type</option>
+                    <option value="General">General Waste</option>
+                    <option value="Recyclable">Recyclable</option>
+                    <option value="Organic">Organic</option>
+                  </select>
+                </div>
+                <div class="alert alert-info small">
+                  <i class="bi bi-info-circle me-2"></i><strong>Note:</strong> Status and Capacity are sensor-driven and managed by the microcontroller.
+                </div>
+              </form>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button id="editSaveBtn" class="btn btn-primary">Save Changes</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Delete Bin Modal -->
+      <div class="modal fade" id="deleteModal" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title text-danger"><i class="bi bi-trash me-2"></i>Delete Bin</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <form id="deleteForm">
+                <input type="hidden" name="bin_id" value="">
+              </form>
+              <div class="alert alert-danger">
+                <i class="bi bi-exclamation-triangle me-2"></i><strong>Warning:</strong> Deleting a bin is irreversible. This action cannot be undone.
+              </div>
+              <p>Are you sure you want to delete this bin?</p>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button id="deleteConfirmBtn" class="btn btn-danger">Delete Permanently</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Edit Status Modal -->
+      <div class="modal fade" id="editStatusModal" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title"><i class="bi bi-exclamation-triangle me-2"></i>Edit Bin Status</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <form id="editStatusForm">
+                <input type="hidden" name="bin_id" value="">
+                <div class="mb-3">
+                  <label class="form-label">Current Status</label>
+                  <input type="text" class="form-control" id="currentStatus" readonly>
+                </div>
+                <div class="mb-3">
+                  <label class="form-label">New Status <span class="text-danger">*</span></label>
+                  <select class="form-select" name="status" required>
+                    <option value="">Select new status</option>
+                    <option value="empty">Empty (0-20%)</option>
+                    <option value="half_full">Half Full (21-70%)</option>
+                    <option value="full">Full (71-100%)</option>
+                    <option value="needs_attention">Needs Attention</option>
+                  </select>
+                </div>
+                <div class="alert alert-warning small">
+                  <i class="bi bi-exclamation-circle me-2"></i><strong>Note:</strong> Manual status changes will override sensor readings. The microcontroller may update this again based on actual sensor data.
+                </div>
+              </form>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button id="editStatusSaveBtn" class="btn btn-primary">Update Status</button>
+            </div>
+          </div>
+        </div>
+      </div>
+          <?php include_once __DIR__ . '/includes/footer-admin.php'; ?>
+
+          <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+      <script src="js/bootstrap.bundle.min.js"></script>
+      <script src="js/database.js"></script>
+      <script src="js/dashboard.js"></script>
+      <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            function refreshBinsTable(filter = 'all') {
+                $.ajax({
+                    url: 'bins.php',
+                    method: 'GET',
+                    data: { action: 'load_bins', filter: filter },
+                    dataType: 'json',
+                    success: function(response) {
+                        if (!response || !response.success) return;
+                        const tbody = $('#allBinsTableBody');
+                        tbody.empty();
+
+                        if (!response.bins || response.bins.length === 0) {
+                            tbody.html('<tr><td colspan="7" class="text-center py-4 text-muted">No bins found</td></tr>');
+                            return;
+                        }
+
+                        response.bins.forEach(bin => {
+                            const statusClass = getStatusBadgeClass(bin.status);
+                            const statusText = getStatusDisplayText(bin.status);
+                            tbody.append(`
+                                <tr>
+                                    <td><strong>${bin.bin_code}</strong></td>
+                                    <td>${bin.location}</td>
+                                    <td>${bin.type}</td>
+                                    <td><span class="badge bg-${statusClass}">${statusText}</span></td>
+                                    <td class="d-none d-lg-table-cell">${bin.capacity}%</td>
+                                    <td class="d-none d-md-table-cell">${bin.janitor_name || 'Unassigned'}</td>
+                                    <td>
+                                        <div class="action-buttons">
+                                            <button class="btn btn-soft-primary btn-sm" title="View Details" onclick="openViewDetails(${bin.bin_id})">
+                                                <i class="bi bi-eye"></i>
+                                            </button>
+                                            <button class="btn btn-soft-secondary btn-sm" title="Reassign Janitor" onclick="openReassign(${bin.bin_id})">
+                                                <i class="bi bi-person-badge"></i>
+                                            </button>
+                                            <div id="binActionsContainer_${bin.bin_id}"></div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            `);
+                            
+                            // Render the bin actions dropdown component via AJAX
+                            renderBinActionsDropdown(bin.bin_id, bin.status);
+                        });
+
+                        // Cache current server-rendered tbody so clearing the search restores it
+                        try {
+                          var _tbody = document.getElementById('allBinsTableBody');
+                          if (_tbody) _tbody.dataset.origHtml = _tbody.innerHTML;
+                        } catch(e) { /* noop */ }
+                    },
+                    error: function(xhr, status, err) {
+                        console.error('Failed to load bins', err);
+                    }
+                });
+            }
+
+            window.openViewDetails = function(binId) {
+                $.get('bins.php', { action: 'get_details', bin_id: binId }, function(resp) {
+                    if (!resp || !resp.success) { alert('Failed to load details'); return; }
+                    const bin = resp.bin || {};
+                    $('#viewDetailsModal .modal-body').html(`
+                        <div class="row mb-3">
+                            <div class="col-md-6"><p><strong>Bin Code:</strong><br>${bin.bin_code || 'N/A'}</p></div>
+                            <div class="col-md-6"><p><strong>Type:</strong><br>${bin.type || 'N/A'}</p></div>
+                        </div>
+                        <div class="row mb-3">
+                            <div class="col-md-6"><p><strong>Location:</strong><br>${bin.location || 'N/A'}</p></div>
+                            <div class="col-md-6"><p><strong>Assigned To:</strong><br>${bin.janitor_name || 'Unassigned'}</p></div>
+                        </div>
+                        <div class="row mb-3">
+                            <div class="col-md-6"><p><strong>Status:</strong><br><span class="badge bg-info">${bin.status || 'N/A'}</span></p></div>
+                            <div class="col-md-6"><p><strong>Capacity:</strong><br>${bin.capacity || 0}%</p></div>
+                        </div>
+                        <hr>
+                        <div class="alert alert-info small"><i class="bi bi-info-circle me-2"></i>Status and capacity are managed by the microcontroller in real-time.</div>
+                    `);
+                    new bootstrap.Modal(document.getElementById('viewDetailsModal')).show();
+                }, 'json');
+              };
 
             window.openReassign = function(binId) {
                 $('#reassignForm [name="bin_id"]').val(binId);
